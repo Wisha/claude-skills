@@ -2,13 +2,19 @@
 set -euo pipefail
 
 # --class <reasoning>/<clarity> is the task's classification (SKILL.md, Model choice).
-# Args after "--" go to the agent, e.g. -- --model sonnet --effort medium.
-usage='usage: orch-spawn.sh <orch-dir> <name> [kind] [base-ref] --class <reasoning>/<clarity> -- --model <alias> [--effort <level>]'
-pos=() agent_args=() class=""
+# --role <build|review|design> defaults to build.
+# --review <builder-name> is shorthand for: --role review --detach with base-ref orch/<run-id>/<builder-name>.
+# Args after "--" go to the agent, e.g. -- --model sonnet --effort medium
+# or for agy: -- --model gemini-4-neon-high --effort high.
+usage='usage: orch-spawn.sh <orch-dir> <name> [kind] [base-ref] [--role build|review|design] [--detach] [--review <builder>] --class <reasoning>/<clarity> -- --model <alias> [--effort <level>]'
+pos=() agent_args=() class="" role="build" detach=0 review_target=""
 while (( $# )); do
   case "$1" in
     --) shift; agent_args=("$@"); break ;;
     --class) class="${2:?--class needs <reasoning>/<clarity>}"; shift 2 ;;
+    --role) role="${2:?--role needs build|review|design}"; shift 2 ;;
+    --detach) detach=1; shift ;;
+    --review) review_target="${2:?--review needs <builder-name>}"; role="review"; detach=1; shift 2 ;;
     *) pos+=("$1"); shift ;;
   esac
 done
@@ -17,11 +23,18 @@ set -- ${pos[@]+"${pos[@]}"}
 orch_dir="${1:?$usage}"
 name="${2:?missing worker name}"
 kind="${3:-claude}"
-base="${4:-$(cat "$orch_dir/base-ref")}"
+run_id="$(cat "$orch_dir/run-id")"
+if [[ -n "$review_target" ]]; then
+  base="${4:-orch/$run_id/$review_target}"
+else
+  base="${4:-$(cat "$orch_dir/base-ref")}"
+fi
 
 [[ "$name" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || { echo "invalid name: $name" >&2; exit 2; }
+[[ "$role" =~ ^(build|review|design)$ ]] || { echo "invalid --role (got '${role}'): build|review|design" >&2; exit 2; }
 
-# A Claude worker never inherits the session's model: the orchestrator classifies the task and names the model.
+# Neither Claude nor agy workers inherit the session's model by accident:
+# the orchestrator classifies the task and names the model explicitly.
 model=""
 for (( i = 0; i < ${#agent_args[@]}; i++ )); do
   case "${agent_args[i]}" in
@@ -29,7 +42,7 @@ for (( i = 0; i < ${#agent_args[@]}; i++ )); do
     --model=*) model="${agent_args[i]#--model=}" ;;
   esac
 done
-if [[ "$kind" == claude ]]; then
+if [[ "$kind" == claude || "$kind" == agy ]]; then
   [[ "$class" =~ ^(advanced|ordinary|none)/(limited|decent|clear|full)$ ]] || {
     echo "missing or invalid --class (got '${class}'): <advanced|ordinary|none>/<limited|decent|clear|full>" >&2
     echo "$usage" >&2; exit 2; }
@@ -37,15 +50,19 @@ if [[ "$kind" == claude ]]; then
 fi
 
 repo="$(git rev-parse --show-toplevel)"
-run_id="$(cat "$orch_dir/run-id")"
 wt_root="$(dirname "$repo")/$(basename "$repo").worktrees"
 wt="$wt_root/$run_id/$name"
 branch="orch/$run_id/$name"
 
 mkdir -p "$(dirname "$wt")"
-git -C "$repo" worktree add -q "$wt" -b "$branch" "$base"
+if (( detach )); then
+  git -C "$repo" worktree add -q --detach "$wt" "$base"
+  branch="(detached@$base)"
+else
+  git -C "$repo" worktree add -q "$wt" -b "$branch" "$base"
+fi
 
-# Carry the repo's Claude settings into the worktree when they are untracked.
+# Carry the repo's untracked agent settings into the worktree.
 if [[ -d "$repo/.claude" && ! -e "$wt/.claude/settings.json" ]]; then
   mkdir -p "$wt/.claude"
   cp "$repo/.claude/settings.json" "$wt/.claude/settings.json" 2>/dev/null || true
@@ -80,6 +97,19 @@ for attempt in 1 2 3 4 5 6; do
 done
 
 args="${agent_args[*]:-default}"
-printf '| %s | %s | %s (%s) | %s | BRIEFED | results/%s.md | |\n' "$name" "$pane" "$args" "${class:-unclassified}" "$wt" "$name" >> "$orch_dir/ledger.md"
-jq -n --arg name "$name" --arg pane "$pane" --arg model "${model:-default}" --arg args "$args" --arg class "$class" --arg worktree "$wt" --arg branch "$branch" \
-  '{name:$name, pane:$pane, model:$model, args:$args, class:$class, worktree:$worktree, branch:$branch}'
+role_label="$role"
+[[ -n "$review_target" ]] && role_label="review:$review_target"
+printf '| %s | %s | %s | %s | %s (%s) | %s | BRIEFED | results/%s.md | |\n' \
+  "$name" "$kind" "$role_label" "$pane" "$args" "${class:-unclassified}" "$wt" "$name" >> "$orch_dir/ledger.md"
+jq -n \
+  --arg name "$name" \
+  --arg kind "$kind" \
+  --arg role "$role_label" \
+  --arg pane "$pane" \
+  --arg model "${model:-default}" \
+  --arg args "$args" \
+  --arg class "$class" \
+  --arg worktree "$wt" \
+  --arg branch "$branch" \
+  --argjson detached "$( (( detach )) && echo true || echo false )" \
+  '{name:$name, kind:$kind, role:$role, pane:$pane, model:$model, args:$args, class:$class, worktree:$worktree, branch:$branch, detached:$detached}'

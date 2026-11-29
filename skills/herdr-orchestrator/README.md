@@ -1,6 +1,6 @@
 # herdr-orchestrator
 
-This skill turns one Claude Code session into an orchestrator. Claude plans a task, splits it into independent parts and starts a worker agent for each part in its own [Herdr](https://herdr.dev) pane and git worktree. It gives each worker a model suited to its part, checks what comes back and writes up the result.
+This skill turns a Claude Code or Antigravity (`agy`) session into a **cross-model orchestrator**. It plans a task, delegates build work to Claude Code workers and independent adversarial reviews (plus optional Phase 0 creative framing) to Antigravity (`agy`) workers in sibling [Herdr](https://herdr.dev) panes with isolated git worktrees, checks what comes back, and synthesizes the result.
 
 ![Herdr with an orchestrator and three workers](../../assets/herdr-orchestrator.png)
 
@@ -9,10 +9,11 @@ Each worker gets its own branch (`orch/<run-id>/<name>`). Merging or discarding 
 ## Files
 
 ```
-SKILL.md                     instructions Claude follows as orchestrator
-worker-brief-template.md     the brief each worker receives
+SKILL.md                     instructions the orchestrator follows (claude or agy)
+worker-brief-template.md     the brief each builder/designer worker receives
+reviewer-brief-template.md   the brief each cross-model reviewer receives
 scripts/orch-init.sh         starts a run (.orch/<run-id>/ in the repo)
-scripts/orch-spawn.sh        creates a worktree and pane, starts a worker on the chosen model
+scripts/orch-spawn.sh        creates a worktree and pane, starts a claude or agy worker
 ```
 
 ## Prerequisites
@@ -47,10 +48,11 @@ On Linux or Windows, follow the install pages for [Claude Code](https://docs.cla
 ## Install the skill
 
 ```bash
-git clone https://github.com/Wisha/claude-skills.git
-mkdir -p ~/.claude/skills
-cp -R claude-skills/skills/herdr-orchestrator ~/.claude/skills/
-chmod +x ~/.claude/skills/herdr-orchestrator/scripts/*.sh
+# Link one source of truth into both Claude Code and Antigravity CLI:
+mkdir -p ~/.claude/skills ~/.gemini/config/skills
+ln -sfn "$(pwd)/skills/herdr-orchestrator" ~/.claude/skills/herdr-orchestrator
+ln -sfn "$(pwd)/skills/herdr-orchestrator" ~/.gemini/config/skills/herdr-orchestrator
+chmod +x skills/herdr-orchestrator/scripts/*.sh
 ```
 
 To install it for one repository only, copy the folder to `<repo>/.claude/skills/herdr-orchestrator` instead.
