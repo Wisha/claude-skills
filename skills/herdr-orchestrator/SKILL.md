@@ -12,12 +12,18 @@ Paths used below:
 
 ## Cross-model policy (Builder / Challenger)
 
-To prevent model poisoning (shared blind spots) and combine Claude's execution discipline with Gemini's creativity and reasoning:
-- **Builders default to `claude`** (`--role build`), working on branch `orch/<run-id>/<name>`.
-- **Reviewers & adversarial testers default to `agy`** (`--review <builder-name>`), running in a detached worktree at the builder's exact `HEAD` commit with zero producer transcript.
-- **No same-family verification:** A `claude` builder is always reviewed by an `agy` verifier. If an `agy` worker builds something, a `claude` verifier reviews it.
-- **Optional Phase 0 (Creative framing):** For ambiguous or client-facing `advanced/limited` work, spawn an `agy` design worker (`--role design`) first to stress-test assumptions and propose high-leverage alternatives before writing briefs for `claude` builders.
-- **Separate Blockers from Suggestions:** `agy` reviewers split feedback into **Blockers** (go back to the `claude` builder as a sharp `ordinary/clear` fix round) and **Client Value-Add Suggestions** (non-blocking upgrades surfaced to the human in `final.md` and chat).
+Run `"$SCRIPTS/orch-preflight.sh" "$ORCH_DIR"` at the start of every run to check CLI readiness, Herdr integrations, and available models across `claude` and `agy` (saved to `$ORCH_DIR/preflight.json`). Missing one CLI **never** blocks a run—it simply falls back to single-harness mode:
+
+- **`cross-model` mode (recommended — both `claude` and `agy` ready):**
+  - **Builders default to `claude`** (`--role build`), working on branch `orch/<run-id>/<name>`.
+  - **Reviewers & adversarial testers default to `agy`** (`--review <builder-name>`), running in a detached worktree at the builder's exact `HEAD` commit with zero producer transcript.
+  - **No same-family verification:** A `claude` builder is always reviewed by an `agy` verifier; an `agy` builder is reviewed by a `claude` verifier.
+  - **Optional Phase 0 (Creative framing):** For ambiguous or client-facing `advanced/limited` work, spawn an `agy` design worker (`--role design`) first to stress-test assumptions and propose high-leverage alternatives before briefing builders.
+- **`claude-only` or `agy-only` mode (single-harness fallback):**
+  - Use `defaults.builder`, `defaults.reviewer`, and `harnesses.<kind>.recommended` from `preflight.json`.
+  - Independent verification still runs in a **fresh detached pane** with zero producer transcript (and in `agy-only`, if `available_models` includes a distinct model family such as `claude-sonnet-*` alongside `gemini-*`, prefer the opposite family for review).
+  - Record the fallback in `ledger.md` and surface any pre-flight warnings (e.g., missing Herdr integration) in `final.md`.
+- **Separate Blockers from Suggestions:** Reviewers split feedback into **Blockers** (go back to the builder as a sharp `ordinary/clear` fix round) and **Client Value-Add Suggestions** (non-blocking upgrades surfaced to the human in `final.md` and chat).
 
 ## Method
 
@@ -68,6 +74,8 @@ You run inside a Herdr pane. Workers are `claude` or `agy` agents in sibling pan
 
 **Start a run:** `"$SCRIPTS/orch-init.sh" <slug>` prints the ORCH_DIR path. Use it for everything below.
 
+**Pre-flight check:** `"$SCRIPTS/orch-preflight.sh" "$ORCH_DIR"` inspects `herdr`, `git`, `jq`, `claude`, `agy`, Herdr integrations, and live `agy models` availability, writing `$ORCH_DIR/preflight.json`. Pass `--probe-claude` if you also want to verify Claude plan model aliases live. Use the `mode`, `defaults`, and `recommended` models it reports.
+
 **Spawn a builder (`claude`):** `"$SCRIPTS/orch-spawn.sh" <ORCH_DIR> <name> claude [base-ref] --role build --class <reasoning>/<clarity> -- --model <alias> [--effort <level>]`. Creates branch `orch/<run-id>/<name>` in a new worktree, splits a pane (or opens a tab once the current tab has 4 panes), starts the agent, and logs to `ledger.md`. Refuses to spawn `claude` or `agy` without `--class` and `--model`.
 Example: `"$SCRIPTS/orch-spawn.sh" "$ORCH_DIR" auth-api claude --role build --class ordinary/clear -- --model sonnet --effort medium`.
 
@@ -80,6 +88,8 @@ Example: `"$SCRIPTS/orch-spawn.sh" "$ORCH_DIR" auth-api claude --role build --cl
 **Brief a worker:** write the brief file first, then `herdr agent prompt <name> "Read <ORCH_DIR>/briefs/<name>.md and follow it exactly."` For parallel workers, prompt all of them before waiting on any.
 
 **Wait:** `herdr agent wait <name> --until idle --until done --until blocked --timeout 1800000`. Then read `$ORCH_DIR/results/<name>.md`, never the transcript. Use `herdr agent read <name> --source recent-unwrapped --lines 20` only to confirm the DONE/APPROVE/REQUEST_CHANGES/FAILED/ESCALATE line or diagnose a problem.
+
+**agy's folder-trust prompt:** agy asks "Do you trust the contents of this project?" the first time it opens a folder. The spawn script accepts that one prompt itself, and only when it names the worktree the script just created. If a worker still shows it, the script could not match it: treat it as a blocked worker.
 
 **Blocked workers:** blocked means an approval or question dialog. Read it with `herdr agent read`. Never approve it, never send keys to it. Mark the worker NEEDS-HUMAN in the ledger with the pane ID and the question, then continue with other work. The human sees blocked panes in the Herdr sidebar.
 

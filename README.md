@@ -4,7 +4,7 @@ A small library of [Claude Code](https://claude.com/claude-code) skills. Each fo
 
 | Skill | What it does |
 |-------|--------------|
-| [herdr-orchestrator](skills/herdr-orchestrator/) | Turns one Claude Code session into an orchestrator. It splits a task across worker agents in [Herdr](https://herdr.dev) panes (one git worktree each), picks a model per worker, checks what comes back and writes up the result. |
+| [herdr-orchestrator](skills/herdr-orchestrator/) | Turns one Claude Code (or Antigravity CLI) session into an orchestrator. It splits a task across worker agents in [Herdr](https://herdr.dev) panes (one git worktree each), picks a model per worker, has the other model family review each result, and writes up the outcome. Works with only one of the two CLIs too. |
 
 ![Herdr with an orchestrator and three workers](assets/herdr-orchestrator.png)
 

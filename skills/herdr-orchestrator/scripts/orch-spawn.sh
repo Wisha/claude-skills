@@ -74,7 +74,8 @@ state_file="$orch_dir/.tab-state"
 [[ -f "$state_file" ]] || printf '%s 1\n' "${HERDR_PANE_ID:?run inside a Herdr pane}" > "$state_file"
 read -r anchor count < "$state_file"
 
-if (( count >= 4 )); then
+# A closed anchor pane (its tab's workers all finished) can't be split: start a new tab instead.
+if (( count >= 4 )) || ! herdr pane get "$anchor" >/dev/null 2>&1; then
   pane="$(herdr tab create --workspace "${HERDR_WORKSPACE_ID:?}" --cwd "$wt" --label "$run_id" --no-focus | jq -r '.result.root_pane.pane_id')"
   printf '%s 1\n' "$pane" > "$state_file"
 else
@@ -84,12 +85,41 @@ else
   printf '%s %d\n' "$anchor" $((count + 1)) > "$state_file"
 fi
 
+# For agy workers, grant workspace access to $repo (where .orch/ lives) and default to auto mode
+# unless the caller explicitly passed --add-dir or --mode.
+launch_args=(${agent_args[@]+"${agent_args[@]}"})
+if [[ "$kind" == agy ]]; then
+  has_add_dir=0
+  has_mode=0
+  for a in ${launch_args[@]+"${launch_args[@]}"}; do
+    case "$a" in
+      --add-dir|--add-dir=*) has_add_dir=1 ;;
+      --mode|--mode=*) has_mode=1 ;;
+    esac
+  done
+  (( has_add_dir )) || launch_args+=(--add-dir "$repo")
+  (( has_mode )) || launch_args+=(--mode auto)
+fi
+
+# agy asks "Do you trust the contents of this project?" the first time it opens a folder.
+# The worktree was created by this script a moment ago, so accept that prompt, and only that one:
+# it must name this worktree. Any other startup dialog is left for the human.
+accept_agy_trust() {
+  [[ "$kind" == agy ]] || return 1
+  local screen
+  screen="$(herdr agent read "$name" --source visible 2>/dev/null || true)"
+  [[ "$screen" == *"Do you trust the contents of this project?"* && "$screen" == *"$wt"* ]] || return 1
+  herdr pane send-keys "$pane" Enter >/dev/null
+  herdr agent wait "$name" --until idle --timeout 60000 >/dev/null 2>&1
+}
+
 # A pane just split can report busy for a few seconds before its shell is ready: retry only on that.
 for attempt in 1 2 3 4 5 6; do
   if out="$(herdr agent start "$name" --kind "$kind" --pane "$pane" --timeout 60000 \
-      ${agent_args[@]+-- "${agent_args[@]}"} 2>&1)"; then
+      ${launch_args[@]+-- "${launch_args[@]}"} 2>&1)"; then
     break
   fi
+  if [[ "$out" == *agent_not_ready* ]] && accept_agy_trust; then break; fi
   if [[ "$out" == *agent_pane_busy* && $attempt -lt 6 ]]; then sleep 3; continue; fi
   echo "$out" >&2
   echo "agent did not start in pane $pane (worktree $wt, branch $branch); start it by hand or close the pane" >&2
