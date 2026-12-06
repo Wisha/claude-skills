@@ -15,6 +15,7 @@ reviewer-brief-template.md   the brief each cross-model reviewer receives
 scripts/orch-init.sh         starts a run (.orch/<run-id>/ in the repo)
 scripts/orch-preflight.sh    checks CLI readiness, Herdr integrations, and available models
 scripts/orch-spawn.sh        creates a worktree and pane, starts a claude or agy worker
+scripts/orch-watch.sh        waits on workers; returns on a result file, an on-screen dialog, a block, a quota or a timeout
 ```
 
 > **Single-harness vs. cross-model:** Only **one** of `claude` or `agy` is required to use this skill. With both installed, every piece of work is checked by the other model family (Claude builds, `agy` reviews), so the two models' blind spots are less likely to be shared. With only one, `orch-preflight.sh` selects `claude-only` or `agy-only` mode, and reviews run in a fresh pane on the same CLI.
