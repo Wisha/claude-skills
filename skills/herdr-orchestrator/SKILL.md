@@ -76,7 +76,7 @@ You run inside a Herdr pane. Workers are `claude` or `agy` agents in sibling pan
 
 **Pre-flight check:** `"$SCRIPTS/orch-preflight.sh" "$ORCH_DIR"` inspects `herdr`, `git`, `jq`, `claude`, `agy`, Herdr integrations, and live `agy models` availability, writing `$ORCH_DIR/preflight.json`. Pass `--probe-claude` if you also want to verify Claude plan model aliases live. Use the `mode`, `defaults`, and `recommended` models it reports.
 
-**Spawn a builder (`claude`):** `"$SCRIPTS/orch-spawn.sh" <ORCH_DIR> <name> claude [base-ref] --role build --class <reasoning>/<clarity> -- --model <alias> [--effort <level>]`. Creates branch `orch/<run-id>/<name>` in a new worktree, splits a pane (or opens a tab once the current tab has 4 panes), starts the agent, and logs to `ledger.md`. Refuses to spawn `claude` or `agy` without `--class` and `--model`.
+**Spawn a builder (`claude`):** `"$SCRIPTS/orch-spawn.sh" <ORCH_DIR> <name> claude [base-ref] --role build --class <reasoning>/<clarity> -- --model <alias> [--effort <level>]`. Creates branch `orch/<run-id>/<name>` in a new worktree, splits a pane (or opens a tab once the current tab has 4 panes), starts the agent, and logs to `ledger.md`. Refuses to spawn `claude` or `agy` without `--class` and `--model`. Run it from the main checkout or any worktree: it always puts worker worktrees under `WT_ROOT` next to the main checkout and grants agy that checkout, so a worker never asks for access to its own `.git`.
 Example: `"$SCRIPTS/orch-spawn.sh" "$ORCH_DIR" auth-api claude --role build --class ordinary/clear -- --model sonnet --effort medium`.
 
 **Spawn a cross-model reviewer (`agy`):** `"$SCRIPTS/orch-spawn.sh" <ORCH_DIR> <name> agy --review <builder-name> --class advanced/decent -- --model gemini-4-neon-high --effort high`. The `--review <builder-name>` flag automatically sets `--role review`, checks out a **detached** worktree at `orch/<run-id>/<builder-name>` (avoiding git's branch-already-checked-out conflict), and logs `review:<builder-name>` in `ledger.md`.
@@ -87,13 +87,17 @@ Example: `"$SCRIPTS/orch-spawn.sh" "$ORCH_DIR" auth-api claude --role build --cl
 
 **Brief a worker:** write the brief file first, then `herdr agent prompt <name> "Read <ORCH_DIR>/briefs/<name>.md and follow it exactly."` For parallel workers, prompt all of them before waiting on any.
 
-**Wait:** `herdr agent wait <name> --until idle --until done --until blocked --timeout 1800000`. Then read `$ORCH_DIR/results/<name>.md`, never the transcript. Use `herdr agent read <name> --source recent-unwrapped --lines 20` only to confirm the DONE/APPROVE/REQUEST_CHANGES/FAILED/ESCALATE line or diagnose a problem.
+**Wait:** `"$SCRIPTS/orch-watch.sh" "$ORCH_DIR" <name>... --timeout 1800`, run in the background, never a bare `herdr agent wait`. Herdr's agent status is not enough: agy reports a pane that sits on a permission or trust dialog as `done` or `idle`, and a status-only wait once missed two such reviewers for three hours. The watcher returns on the first of `RESULT` (the result file exists), `DIALOG` (an approval, trust, run or question dialog is on screen), `BLOCKED`, `QUOTA` (a usage limit), `GONE` (pane closed) or `TIMEOUT`, and prints which. Act on it, then start the watcher again for the workers still running. Keep every wait bounded; a long shell loop can be refused by a permission check and leave you waiting on nothing. Then read `$ORCH_DIR/results/<name>.md`, never the transcript. Use `herdr agent read <name> --source recent-unwrapped --lines 20` only to confirm the DONE/APPROVE/REQUEST_CHANGES/FAILED/ESCALATE line or diagnose a problem.
 
-**agy's folder-trust prompt:** agy asks "Do you trust the contents of this project?" the first time it opens a folder. The spawn script accepts that one prompt itself, and only when it names the worktree the script just created. If a worker still shows it, the script could not match it: treat it as a blocked worker.
+**agy's folder-trust prompt:** agy asks "Do you trust the contents of this project?" the first time it opens a folder. The spawn script accepts that one prompt itself, and only when it names the worktree the script just created (it compares with whitespace removed, because agy wraps long paths). If a worker still shows it, or `orch-watch.sh` reports `DIALOG`, read it: any other dialog (file access, run a command) is a blocked worker.
 
 **Blocked workers:** blocked means an approval or question dialog. Read it with `herdr agent read`. Never approve it, never send keys to it. Mark the worker NEEDS-HUMAN in the ledger with the pane ID and the question, then continue with other work. The human sees blocked panes in the Herdr sidebar.
 
 **Timeouts and stalls:** on `timeout` or `agent_prompt_stalled`, read the agent before doing anything else. The prompt may already have been delivered, and resending duplicates work. Retry once with a sharper brief, then route around it and record the gap.
+
+**Quotas:** when `orch-watch.sh` reports `QUOTA` for an agy worker, close it and spawn a successor on the other harness (a `claude` reviewer at the same tier, in a fresh pane) instead of waiting for the reset; record the fallback in the ledger.
+
+**Nested runs:** an orchestrator may run inside a pane another orchestrator watches. The parent watches all of the child run's panes with `orch-watch.sh` (names from the child's ledger), not only the child orchestrator: a child's blocked worker otherwise stays hidden from both.
 
 **Teardown:** when a result is accepted, `herdr pane close <pane>`. Keep the worktree and branch; merging or discarding them is the human's call. Never run `git worktree remove`, `git branch -D`, `git push` or `gh pr merge`.
 

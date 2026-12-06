@@ -49,7 +49,9 @@ if [[ "$kind" == claude || "$kind" == agy ]]; then
   [[ -n "$model" ]] || { echo "missing --model after '--': pick it from SKILL.md, Model choice" >&2; echo "$usage" >&2; exit 2; }
 fi
 
-repo="$(git rev-parse --show-toplevel)"
+# The main checkout, even when this runs inside a worktree: otherwise worker worktrees nest under the
+# caller's worktree, and agy's --add-dir misses the main .git that every worktree's .git file points to.
+repo="$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd)"
 wt_root="$(dirname "$repo")/$(basename "$repo").worktrees"
 wt="$wt_root/$run_id/$name"
 branch="orch/$run_id/$name"
@@ -108,7 +110,9 @@ accept_agy_trust() {
   [[ "$kind" == agy ]] || return 1
   local screen
   screen="$(herdr agent read "$name" --source visible 2>/dev/null || true)"
-  [[ "$screen" == *"Do you trust the contents of this project?"* && "$screen" == *"$wt"* ]] || return 1
+  # agy wraps a long path across lines (with indents), so compare with all whitespace removed.
+  local flat="${screen//[[:space:]]/}" wt_flat="${wt//[[:space:]]/}"
+  [[ "$flat" == *"Doyoutrustthecontentsofthisproject?"* && "$flat" == *"$wt_flat"* ]] || return 1
   herdr pane send-keys "$pane" Enter >/dev/null
   herdr agent wait "$name" --until idle --timeout 60000 >/dev/null 2>&1
 }
